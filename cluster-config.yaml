@@ -1,0 +1,149 @@
+# =============================================================================
+# EKS Cluster Configuration for eksctl
+# =============================================================================
+# This YAML file defines an entire EKS cluster infrastructure
+# eksctl reads this and creates all necessary AWS resources
+#
+# What gets created:
+#   - EKS control plane (managed Kubernetes API servers)
+#   - VPC with public and private subnets across availability zones
+#   - NAT gateway for private subnet internet access
+#   - Security groups and IAM roles
+#   - Managed node group with Bottlerocket AMI
+#   - Essential add-ons (CNI, DNS, kube-proxy)
+# =============================================================================
+
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+# =============================================================================
+# Cluster Metadata
+# =============================================================================
+metadata:
+  name: bottlerocket-demo      # Cluster name (must be unique in your account/region)
+  region: us-west-2             # AWS region to deploy in
+  version: "1.28"               # Kubernetes version (1.28, 1.29, 1.30 available)
+
+# =============================================================================
+# VPC Configuration
+# =============================================================================
+# eksctl can create a VPC automatically or use an existing one
+# This creates a new VPC with best practices for EKS
+vpc:
+  cidr: 10.0.0.0/16             # VPC IP range (65,536 IP addresses)
+  nat:
+    gateway: Single             # Single NAT gateway (cheaper, less redundant)
+                                # Use "HighlyAvailable" for production (NAT per AZ)
+
+# =============================================================================
+# IAM Configuration
+# =============================================================================
+# OIDC (OpenID Connect) provider enables IRSA
+# IRSA = IAM Roles for Service Accounts (lets pods assume IAM roles)
+iam:
+  withOIDC: true                # Enable OIDC provider for IRSA
+
+# =============================================================================
+# Managed Node Group with Bottlerocket
+# =============================================================================
+# Managed node groups: AWS manages the node lifecycle (updates, patching)
+# This is easier than self-managed nodes but slightly less customizable
+managedNodeGroups:
+  - name: bottlerocket-ng       # Node group name
+    amiFamily: Bottlerocket     # Use Bottlerocket OS (not AL2 or Ubuntu)
+                                # eksctl automatically finds the right AMI
+    instanceType: t3.medium     # Instance type: 2 vCPUs, 4 GB RAM
+                                # t3 = Burstable (good for dev/test)
+    desiredCapacity: 2          # Start with 2 nodes
+    minSize: 2                  # Auto-scaling minimum
+    maxSize: 4                  # Auto-scaling maximum
+    volumeSize: 30              # Root volume size in GB
+                                # Bottlerocket uses this for containers/images
+    
+    # SSH access (optional - for debugging)
+    # Uncomment and add your key name if needed
+    # Note: Bottlerocket doesn't use SSH by default (use SSM instead)
+    # ssh:
+    #   allow: true
+    #   publicKeyName: your-key-name
+    
+    # =============================================================================
+    # Node Labels
+    # =============================================================================
+    # Labels help organize nodes and control pod scheduling
+    # Use with nodeSelector or nodeAffinity in pod specs
+    labels:
+      os: bottlerocket              # Custom label to identify Bottlerocket nodes
+      environment: demo             # Environment designation
+      nodegroup-type: bottlerocket-managed
+    
+    # =============================================================================
+    # Node Tags
+    # =============================================================================
+    # AWS resource tags for cost tracking and organization
+    tags:
+      nodegroup-role: demo
+      os: bottlerocket
+      managed-by: eksctl
+    
+    # =============================================================================
+    # Instance Metadata Service (IMDS) Configuration
+    # =============================================================================
+    # IMDSv2 is more secure (requires session token)
+    instanceMetadata:
+      httpTokens: required              # Require IMDSv2 (security best practice)
+      httpPutResponseHopLimit: 2        # Allow pod to pod metadata access
+    
+    # =============================================================================
+    # IAM Policies for Nodes
+    # =============================================================================
+    # Nodes need IAM permissions to interact with AWS services
+    iam:
+      # AWS-managed policies (these are standard for EKS)
+      attachPolicyARNs:
+        - arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy        # Core EKS permissions
+        - arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy             # VPC CNI networking
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly  # Pull from ECR
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore     # SSM access (no SSH needed!)
+      
+      # Additional addon-specific policies
+      # These enable optional EKS features
+      withAddonPolicies:
+        ebs: true           # EBS CSI driver (persistent volumes)
+        efs: true           # EFS CSI driver (shared file storage)
+        fsx: true           # FSx for Lustre (HPC workloads)
+        albIngress: true    # ALB Ingress Controller
+        cloudWatch: true    # CloudWatch Container Insights
+
+# =============================================================================
+# EKS Add-ons
+# =============================================================================
+# Add-ons are managed Kubernetes components
+# AWS handles updates and ensures compatibility
+addons:
+  - name: vpc-cni           # VPC Container Network Interface
+    version: latest         # Handles pod networking
+  
+  - name: coredns           # DNS service for cluster
+    version: latest         # Required for service discovery
+  
+  - name: kube-proxy        # Network proxy on each node
+    version: latest         # Implements Kubernetes Service concept
+  
+  - name: aws-ebs-csi-driver  # Elastic Block Store CSI driver
+    version: latest           # Required for EBS-backed PersistentVolumes
+
+# =============================================================================
+# CloudWatch Logging
+# =============================================================================
+# Control plane logs help debug cluster issues
+# Each type logs different components
+cloudWatch:
+  clusterLogging:
+    enableTypes:
+      - "api"                   # Kubernetes API server logs
+      - "audit"                 # Audit logs (who did what)
+      - "authenticator"         # Authentication attempts
+      - "controllerManager"     # Controller manager logs
+      - "scheduler"             # Scheduler decisions
+    # Note: Logs incur CloudWatch costs (~$0.50/GB ingested)

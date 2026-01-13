@@ -1,0 +1,115 @@
+---
+# Demo showing eBPF support on Bottlerocket
+# This uses BCC tools to trace system calls
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ebpf-demo
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: bpftrace-demo
+  namespace: ebpf-demo
+  labels:
+    app: bpftrace
+spec:
+  selector:
+    matchLabels:
+      app: bpftrace
+  template:
+    metadata:
+      labels:
+        app: bpftrace
+    spec:
+      hostNetwork: true
+      hostPID: true
+      
+      containers:
+      - name: bpftrace
+        image: quay.io/iovisor/bpftrace:latest
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          echo "eBPF Demo on Bottlerocket"
+          echo "========================="
+          echo ""
+          echo "This container has access to eBPF features."
+          echo "Example: Trace open() syscalls"
+          echo ""
+          echo "Command: bpftrace -e 'tracepoint:syscalls:sys_enter_openat { printf(\"%s %s\\n\", comm, str(args->filename)); }'"
+          echo ""
+          # Keep container running for exec access
+          sleep infinity
+        
+        securityContext:
+          privileged: true
+          capabilities:
+            add:
+            - SYS_ADMIN
+            - NET_ADMIN
+            - BPF
+            - PERFMON
+            - SYS_RESOURCE
+        
+        volumeMounts:
+        - name: sys
+          mountPath: /sys
+        - name: debugfs
+          mountPath: /sys/kernel/debug
+        - name: lib-modules
+          mountPath: /lib/modules
+          readOnly: true
+        - name: ebpf-scripts
+          mountPath: /scripts
+          readOnly: true
+        
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+      
+      volumes:
+      - name: sys
+        hostPath:
+          path: /sys
+      - name: debugfs
+        hostPath:
+          path: /sys/kernel/debug
+      - name: lib-modules
+        hostPath:
+          path: /lib/modules
+      - name: ebpf-scripts
+        configMap:
+          name: ebpf-scripts
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ebpf-scripts
+  namespace: ebpf-demo
+data:
+  trace-opens.bt: |
+    #!/usr/bin/env bpftrace
+    /*
+     * Trace file opens across the system
+     */
+    tracepoint:syscalls:sys_enter_openat
+    {
+        printf("%s (%d) opened: %s\n", comm, pid, str(args->filename));
+    }
+  
+  trace-tcp.bt: |
+    #!/usr/bin/env bpftrace
+    /*
+     * Trace TCP connections
+     */
+    kprobe:tcp_connect
+    {
+        printf("New TCP connection from PID %d (%s)\n", pid, comm);
+    }

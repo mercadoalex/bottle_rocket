@@ -1,0 +1,147 @@
+---
+# This creates a privileged pod that can access Bottlerocket's admin container
+# Useful for debugging and exploring Bottlerocket features
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bottlerocket-admin-shell
+  namespace: kube-system
+  labels:
+    app: bottlerocket-admin
+spec:
+  # Schedule on Bottlerocket nodes
+  nodeSelector:
+    kubernetes.io/os: linux
+  
+  # Tolerate control plane taints if needed
+  tolerations:
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/control-plane
+  
+  hostNetwork: true
+  hostPID: true
+  hostIPC: true
+  
+  containers:
+  - name: admin
+    image: amazonlinux:2023
+    command: ["/bin/bash"]
+    args:
+    - -c
+    - |
+      echo "=========================================="
+      echo "Bottlerocket Admin Container Access"
+      echo "=========================================="
+      echo ""
+      echo "You are now in a privileged container with access to the host."
+      echo ""
+      echo "Useful commands:"
+      echo "  - View Bottlerocket API: apiclient get settings"
+      echo "  - Check OS version: cat /host/etc/os-release"
+      echo "  - View running containers: ctr -n k8s.io containers list"
+      echo "  - Check system logs: journalctl -u kubelet"
+      echo ""
+      echo "To access the Bottlerocket admin container:"
+      echo "  - Enter admin container: enter-admin-container"
+      echo ""
+      echo "Type 'exit' to leave this shell."
+      echo ""
+      exec /bin/bash
+    
+    stdin: true
+    tty: true
+    
+    securityContext:
+      privileged: true
+      capabilities:
+        add: ["SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE"]
+    
+    volumeMounts:
+    - name: host-root
+      mountPath: /host
+      readOnly: false
+    - name: run
+      mountPath: /run
+    - name: var-run
+      mountPath: /var/run
+    
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "100m"
+      limits:
+        memory: "256Mi"
+        cpu: "200m"
+  
+  volumes:
+  - name: host-root
+    hostPath:
+      path: /
+      type: Directory
+  - name: run
+    hostPath:
+      path: /run
+      type: Directory
+  - name: var-run
+    hostPath:
+      path: /var/run
+      type: Directory
+  
+  restartPolicy: Never
+
+---
+# Alternative: DaemonSet to have admin access on all nodes
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: bottlerocket-admin-debug
+  namespace: kube-system
+  labels:
+    app: bottlerocket-admin-debug
+spec:
+  selector:
+    matchLabels:
+      app: bottlerocket-admin-debug
+  template:
+    metadata:
+      labels:
+        app: bottlerocket-admin-debug
+    spec:
+      hostNetwork: true
+      hostPID: true
+      
+      # Only run on Bottlerocket nodes
+      nodeSelector:
+        kubernetes.io/os: linux
+      
+      containers:
+      - name: debug
+        image: amazonlinux:2023
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          echo "Debug container running on node: $(hostname)"
+          # Keep container running
+          tail -f /dev/null
+        
+        securityContext:
+          privileged: true
+        
+        volumeMounts:
+        - name: host-root
+          mountPath: /host
+          readOnly: true
+        
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "100m"
+      
+      volumes:
+      - name: host-root
+        hostPath:
+          path: /
+          type: Directory

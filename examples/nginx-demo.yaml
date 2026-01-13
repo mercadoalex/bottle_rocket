@@ -1,0 +1,181 @@
+# =============================================================================
+# Nginx Demo Application for Bottlerocket
+# =============================================================================
+# This manifest deploys a simple web application to demonstrate:
+#   - Pod scheduling on Bottlerocket nodes
+#   - LoadBalancer service
+#   - Resource requests/limits
+#   - Health checks (liveness/readiness probes)
+#   - Custom HTML content via ConfigMap
+# =============================================================================
+
+---
+# -----------------------------------------------------------------------------
+# Namespace
+# -----------------------------------------------------------------------------
+# Namespaces provide logical isolation within a cluster
+# Benefits: resource quotas, RBAC, network policies per namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+  labels:
+    name: demo  # Label for identification
+
+---
+# -----------------------------------------------------------------------------
+# Deployment
+# -----------------------------------------------------------------------------
+# Deployments manage ReplicaSets, which manage Pods
+# Provides: rolling updates, rollbacks, scaling
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-demo
+  namespace: demo
+  labels:
+    app: nginx  # Label to identify this deployment
+spec:
+  replicas: 3  # Run 3 pods for high availability
+  
+  # Selector tells Deployment which pods it manages
+  # Must match pod template labels
+  selector:
+    matchLabels:
+      app: nginx
+  
+  # Pod template - blueprint for pods
+  template:
+    metadata:
+      labels:
+        app: nginx  # Labels applied to pods (must match selector)
+    
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.25-alpine  # Alpine = smaller image, faster pulls
+        
+        ports:
+        - containerPort: 80  # Nginx listens on port 80
+        
+        # Resource requests and limits
+        # requests = guaranteed resources (Kubernetes reserves these)
+        # limits = maximum resources (pod gets throttled/killed if exceeded)
+        resources:
+          requests:
+            memory: "64Mi"   # 64 megabytes minimum memory
+            cpu: "100m"      # 100 millicores = 0.1 CPU
+          limits:
+            memory: "128Mi"  # 128 megabytes maximum memory
+            cpu: "200m"      # 200 millicores = 0.2 CPU maximum
+        
+        # Liveness probe - Kubernetes restarts container if this fails
+        # Checks if nginx is alive and responding
+        livenessProbe:
+          httpGet:
+            path: /          # HTTP GET to root path
+            port: 80
+          initialDelaySeconds: 10  # Wait 10s before first check
+          periodSeconds: 5         # Check every 5 seconds
+        
+        # Readiness probe - Kubernetes sends traffic only if this passes
+        # Checks if nginx is ready to serve traffic
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5   # Wait 5s before first check
+          periodSeconds: 3         # Check every 3 seconds
+
+---
+# -----------------------------------------------------------------------------
+# Service (LoadBalancer)
+# -----------------------------------------------------------------------------
+# Services expose pods to network traffic
+# LoadBalancer type creates an AWS ELB/ALB/NLB
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-service
+  namespace: demo
+  labels:
+    app: nginx
+spec:
+  type: LoadBalancer  # Creates AWS Load Balancer (costs ~$0.02/hour)
+  
+  # Selector determines which pods receive traffic
+  # Matches pods with label app=nginx
+  selector:
+    app: nginx
+  
+  ports:
+  - port: 80           # Load balancer listens on port 80
+    targetPort: 80     # Forward to container port 80
+    protocol: TCP
+    name: http
+
+---
+# -----------------------------------------------------------------------------
+# ConfigMap
+# -----------------------------------------------------------------------------
+# ConfigMaps store configuration data that pods can consume
+# This one contains custom HTML for the nginx welcome page
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-index
+  namespace: demo
+data:
+  # Custom HTML showing Bottlerocket features
+  index.html: |
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Bottlerocket Demo</title>
+        <style>
+            body {
+                font-family: Arial, sans-serif;
+                max-width: 800px;
+                margin: 50px auto;
+                padding: 20px;
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                color: white;
+            }
+            .container {
+                background: rgba(255, 255, 255, 0.1);
+                padding: 30px;
+                border-radius: 10px;
+                box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            }
+            h1 { margin-top: 0; }
+            .info { background: rgba(255, 255, 255, 0.2); padding: 15px; border-radius: 5px; margin: 10px 0; }
+            code { background: rgba(0, 0, 0, 0.3); padding: 2px 6px; border-radius: 3px; }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <h1>🚀 Bottlerocket EKS Demo</h1>
+            <div class="info">
+                <h2>Running on Bottlerocket OS</h2>
+                <p>This nginx pod is running on an immutable, container-optimized OS designed by AWS.</p>
+            </div>
+            <div class="info">
+                <h3>Key Features:</h3>
+                <ul>
+                    <li>✅ Immutable root filesystem</li>
+                    <li>✅ Image-based updates with rollback</li>
+                    <li>✅ Minimal attack surface</li>
+                    <li>✅ API-driven configuration</li>
+                    <li>✅ eBPF support enabled</li>
+                </ul>
+            </div>
+            <div class="info">
+                <p><strong>Hostname:</strong> <span id="hostname">Loading...</span></p>
+                <p><strong>Pod IP:</strong> Check with <code>kubectl get pods -o wide</code></p>
+            </div>
+        </div>
+        <script>
+            document.getElementById('hostname').textContent = window.location.hostname;
+        </script>
+    </body>
+    </html>
